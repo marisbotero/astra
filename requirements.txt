@@ -1,0 +1,26 @@
+# Dependencias del proyecto Astra
+# Instalar con: pip install -r requirements.txt
+
+# La librería openai se usa tanto para OpenAI en la nube
+# como para conectarse a Ollama local (tienen la misma API).
+openai>=1.0.0
+
+# Para análisis de datos
+pandas>=2.0.0
+
+# ── Instalar Ollama (fuera de pip) ────────────────────────
+# Ollama no se instala con pip, sino desde su sitio oficial:
+#
+#   macOS / Linux:
+#     curl -fsSL https://ollama.com/install.sh | sh
+#
+#   Windows:
+#     Descarga el instalador en https://ollama.com
+#
+# Luego descarga el modelo que quieras usar:
+#   ollama pull llama3.1:8b    # recomendado (~5 GB)
+#   ollama pull mistral        # más liviano (~4 GB)
+#   ollama pull gemma2:2b      # muy liviano (~1.5 GB)
+#
+# Para correr el servidor:
+#   ollama serve
