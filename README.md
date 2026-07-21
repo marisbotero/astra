@@ -95,7 +95,6 @@ Cada archivo tiene una sola responsabilidad. El agente es fácil de leer, modifi
 - **openai** — cliente para conectarse al LLM (compatible con Ollama)
 - **Ollama** — corre modelos de lenguaje localmente, sin API key
 
-Sin LangChain, sin bases de datos, sin Docker, sin interfaz web. Solo Python.
 
 ---
 
