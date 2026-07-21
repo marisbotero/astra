@@ -70,4 +70,9 @@ Explica este resultado de forma clara y útil.
         temperature=0.5,  # Un poco más creativo para sonar natural
     )
 
-    return response.choices[0].message.content
+    explanation = response.choices[0].message.content
+
+    if not explanation or not explanation.strip():
+        raise ValueError("El modelo devolvió una respuesta vacía al generar la explicación.")
+
+    return explanation

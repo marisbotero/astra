@@ -11,13 +11,34 @@ def load_dataset(filepath: str) -> pd.DataFrame:
     """
     Carga un archivo CSV y retorna un DataFrame de pandas.
 
+    Convierte los errores más comunes (archivo faltante, CSV vacío)
+    en mensajes claros en español, en lugar de un traceback crudo.
+
     Args:
         filepath: Ruta al archivo CSV
 
     Returns:
         DataFrame con los datos cargados
     """
-    df = pd.read_csv(filepath)
+    try:
+        df = pd.read_csv(filepath)
+    except FileNotFoundError:
+        raise FileNotFoundError(
+            f"🔭 No encontré el archivo '{filepath}'.\n"
+            f"   Verifica la ruta en DATASET_PATH dentro de main.py."
+        )
+    except pd.errors.EmptyDataError:
+        raise ValueError(
+            f"🔭 El archivo '{filepath}' está vacío.\n"
+            f"   Necesito un CSV con al menos una fila de datos."
+        )
+
+    if df.empty:
+        raise ValueError(
+            f"🔭 El archivo '{filepath}' no tiene filas.\n"
+            f"   Necesito un CSV con al menos una fila de datos."
+        )
+
     return df
 
 

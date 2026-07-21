@@ -6,9 +6,10 @@
 #
 # OPCIÓN A — Ollama (local, sin API key, recomendado):
 #   1. Instalar Ollama:    https://ollama.com
-#   2. Descargar modelo:   ollama pull llama3.1:8b
+#   2. Descargar modelo:   ollama pull gemma2:2b
 #   3. Instalar deps:      pip install -r requirements.txt
-#   4. Ejecutar:           python main.py
+#   4. Correr el servidor: ollama serve
+#   5. Ejecutar:           python main.py
 #
 # OPCIÓN B — OpenAI (nube, requiere API key):
 #   1. Instalar deps:      pip install -r requirements.txt
@@ -57,32 +58,49 @@ def main():
         print()
 
     # ── Crear el agente ───────────────────────────────────────
-    # El agente carga los datos y configura el cliente LLM automáticamente
-    agent = AstraAgent(
-        dataset_path = DATASET_PATH,
-        model        = MODEL,
-        use_ollama   = USE_OLLAMA,
-        api_key      = api_key,
-    )
+    # El agente carga los datos y configura el cliente LLM automáticamente.
+    # Si el CSV no existe o está vacío, mostramos el error y salimos
+    # sin un traceback largo.
+    try:
+        agent = AstraAgent(
+            dataset_path = DATASET_PATH,
+            model        = MODEL,
+            use_ollama   = USE_OLLAMA,
+            api_key      = api_key,
+        )
+    except (FileNotFoundError, ValueError) as e:
+        print(f"\n{e}\n")
+        return
 
     # ── Loop interactivo de preguntas ─────────────────────────
-    print("Escribe tu pregunta o 'salir' para terminar.\n")
+    print("🔮 Astra está lista.")
+    print("\nPuedes preguntarme sobre el dataset.")
+    print("Comandos:")
+    print("  /clear  Limpiar memoria")
+    print("  /exit   Salir\n")
 
     while True:
         try:
-            question = input("👤 Tu pregunta: ").strip()
-        except KeyboardInterrupt:
+            question = input("Tu pregunta: ").strip()
+        except (KeyboardInterrupt, EOFError):
             print("\n\n👋 ¡Hasta luego!")
             break
 
-        if question.lower() in ["salir", "exit", "quit", "q"]:
+        if not question:
+            print("   (Escribe una pregunta, /clear o /exit)")
+            continue
+
+        if question.lower() == "/exit":
             print("👋 ¡Hasta luego!")
             break
 
-        if not question:
-            print("   (Escribe una pregunta o 'salir' para terminar)")
+        if question.lower() == "/clear":
+            agent.clear_memory()
+            print("🧹 Memoria limpiada.\n")
             continue
 
+        # Si algo falla, agent.ask() ya devuelve un mensaje amigable
+        # en vez de lanzar una excepción, así que el loop nunca se cae.
         agent.ask(question)
 
 

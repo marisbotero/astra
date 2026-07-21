@@ -5,8 +5,12 @@
 # AstraAgent es el "director de orquesta": recibe una pregunta
 # y coordina los 4 módulos para entregar una respuesta final.
 #
-# Flujo:
-#   pregunta → generar código → ejecutar → explicar → respuesta
+# Flujo (los 5 pasos que se imprimen en consola):
+#   1. Pregunta recibida
+#   2. Contexto disponible (schema del dataset + memoria reciente)
+#   3. Código generado (por el LLM)
+#   4. Resultado de la ejecución (Python real sobre el DataFrame)
+#   5. Explicación final (el LLM traduce el resultado a lenguaje natural)
 #
 # ── Compatibilidad de modelos ──────────────────────────────
 # Este agente soporta dos modos:
@@ -21,7 +25,8 @@
 # Instalar Ollama: https://ollama.com  →  ollama pull llama3.1:8b
 # =============================================================
 
-from openai import OpenAI
+from openai import APIConnectionError, OpenAI
+import pandas as pd
 
 from data_loader import load_dataset, get_dataframe_info
 from code_generator import generate_code
@@ -32,6 +37,9 @@ from explainer import explain_result
 # URL del servidor local de Ollama
 OLLAMA_BASE_URL = "http://localhost:11434/v1"
 
+# Cuántas interacciones recientes recordar (memoria muy simple, en RAM)
+MEMORY_LIMIT = 3
+
 
 class AstraAgent:
     """
@@ -39,7 +47,8 @@ class AstraAgent:
 
     Agente de IA que analiza datasets usando lenguaje natural.
     Recibe preguntas, genera código Python, lo ejecuta y
-    explica los resultados de forma clara.
+    explica los resultados de forma clara. Recuerda las últimas
+    interacciones para poder responder preguntas de seguimiento.
 
     Soporta OpenAI (nube) y Ollama (local, sin API key).
     """
@@ -64,6 +73,8 @@ class AstraAgent:
             api_key:      Solo necesario si use_ollama=False
         """
         self.model = model
+        self.use_ollama = use_ollama
+        self.memory = []  # lista de dicts: {"question", "result", "answer"}
 
         # ── Crear cliente LLM ─────────────────────────────────
         # Ollama expone una API compatible con OpenAI en localhost.
@@ -83,6 +94,8 @@ class AstraAgent:
             backend = "OpenAI en la nube"
 
         # ── Cargar datos ─────────────────────────────────────
+        # Si el CSV no existe o está vacío, data_loader lanza un
+        # error con un mensaje ya amigable en español.
         print("\n🌟 Iniciando Astra, el Oráculo de Datos...")
         print("─" * 50)
         print(f"🤖 Motor: {self.model}  |  Backend: {backend}")
@@ -96,64 +109,145 @@ class AstraAgent:
         print("🔮 Astra está lista para responder tus preguntas.\n")
 
     # ──────────────────────────────────────────────────────────
+    def clear_memory(self) -> None:
+        """Olvida las interacciones anteriores (comando /clear)."""
+        self.memory = []
+
+    # ──────────────────────────────────────────────────────────
+    def _resumen_resultado(self, result) -> str:
+        """Convierte el resultado en un texto corto para guardarlo en memoria."""
+        if isinstance(result, pd.DataFrame):
+            return result.head(3).to_string()
+        return str(result)
+
+    # ──────────────────────────────────────────────────────────
     def ask(self, question: str) -> str:
         """
         Método principal: recibe una pregunta y retorna un insight.
 
-        Este es el "pipeline" completo del agente:
-        1. Generar código Python basado en la pregunta
-        2. Ejecutar ese código sobre el DataFrame
-        3. Convertir el resultado en lenguaje natural
+        Este método nunca lanza excepciones hacia afuera: cualquier error
+        (de conexión, de código generado, de datos) se convierte en un
+        mensaje amigable para no cerrar el programa.
 
         Args:
             question: Pregunta del usuario en lenguaje natural
 
         Returns:
-            Respuesta en lenguaje natural con el insight
+            Respuesta en lenguaje natural con el insight (o un mensaje de error amigable)
         """
 
+        # ── Paso 1: Pregunta recibida ─────────────────────────
         print(f"\n{'═' * 50}")
-        print(f"🔮 Pregunta: {question}")
+        print(f"1️⃣  Pregunta recibida: {question}")
         print(f"{'═' * 50}")
 
-        # ── Paso 1: Generar código ────────────────────────────
-        print("\n⚙️  [1/3] Generando código de análisis...")
-        code = generate_code(
-            question=question,
-            df_info=self.df_info,
-            client=self.client,
-            model=self.model,
-        )
+        # ── Paso 2: Contexto disponible ───────────────────────
+        print("\n2️⃣  Contexto disponible:")
+        print(f"   Columnas: {', '.join(self.df_info['columnas'])}")
+        print(f"   Filas: {self.df_info['forma']}")
+        if self.memory:
+            print(f"   Memoria: {len(self.memory)} interacción(es) reciente(s)")
 
-        # Mostramos el código generado (útil para la demo)
+        # ── Paso 3: Generar código ────────────────────────────
+        print("\n3️⃣  Generando código de análisis...")
+        try:
+            code = generate_code(
+                question=question,
+                df_info=self.df_info,
+                client=self.client,
+                model=self.model,
+                memory=self.memory,
+            )
+        except APIConnectionError:
+            return self._error_conexion()
+        except Exception as e:
+            return self._error_llm("generar el código", e)
+
         print(f"\n📝 Código generado:\n{'─'*40}")
         print(code)
         print("─" * 40)
 
-        # ── Paso 2: Ejecutar código ───────────────────────────
-        print("\n🚀 [2/3] Ejecutando análisis...")
+        # ── Paso 4: Ejecutar código ───────────────────────────
+        print("\n4️⃣  Ejecutando análisis...")
         result, error = execute_code(code=code, df=self.df)
 
-        # Si hubo un error, lo reportamos sin explotar
         if error:
-            mensaje_error = f"❌ No pude ejecutar el análisis.\nError: {error}"
+            mensaje_error = self._error_ejecucion(error)
             print(mensaje_error)
             return mensaje_error
 
-        print(f"📈 Resultado raw: {result}")
+        if result is None or (hasattr(result, "empty") and result.empty):
+            mensaje = "🔭 El análisis no arrojó ningún dato para esta pregunta."
+            print(f"📈 Resultado: (vacío)")
+            print(mensaje)
+            return mensaje
 
-        # ── Paso 3: Explicar resultado ────────────────────────
-        print("\n💬 [3/3] Generando explicación...")
-        explanation = explain_result(
-            question=question,
-            result=result,
-            client=self.client,
-            model=self.model,
-        )
+        print(f"📈 Resultado: {result}")
+
+        # ── Paso 5: Explicar resultado ────────────────────────
+        print("\n5️⃣  Generando explicación...")
+        try:
+            explanation = explain_result(
+                question=question,
+                result=result,
+                client=self.client,
+                model=self.model,
+            )
+        except APIConnectionError:
+            return self._error_conexion()
+        except Exception as e:
+            return self._error_llm("generar la explicación", e)
 
         print(f"\n{'═' * 50}")
         print(f"🌟 Respuesta de Astra:\n")
         print(explanation)
         print(f"{'═' * 50}\n")
 
+        self._remember(question, self._resumen_resultado(result), explanation)
         return explanation
+
+    # ──────────────────────────────────────────────────────────
+    def _remember(self, question: str, result: str, answer: str) -> None:
+        """Guarda una interacción en memoria, conservando solo las últimas MEMORY_LIMIT."""
+        self.memory.append({"question": question, "result": result, "answer": answer})
+        self.memory = self.memory[-MEMORY_LIMIT:]
+
+    # ──────────────────────────────────────────────────────────
+    def _error_conexion(self) -> str:
+        backend = "Ollama" if self.use_ollama else "OpenAI"
+        mensaje = f"🔭 Astra no pudo conectarse con {backend}."
+        if self.use_ollama:
+            mensaje += "\n   Comprueba que esté activo ejecutando: ollama serve"
+            mensaje += f"\n   Y que tengas el modelo: ollama pull {self.model}"
+        else:
+            mensaje += "\n   Comprueba tu conexión y tu OPENAI_API_KEY."
+        print(mensaje)
+        return mensaje
+
+    def _error_llm(self, accion: str, error: Exception) -> str:
+        texto = str(error)
+        if "not found" in texto.lower() or "404" in texto:
+            mensaje = (
+                f"🔭 El modelo '{self.model}' no está disponible.\n"
+                f"   Si usas Ollama, descárgalo con: ollama pull {self.model}"
+            )
+        else:
+            mensaje = f"🔭 Astra no pudo {accion}.\n   {texto}"
+        print(mensaje)
+        return mensaje
+
+    def _error_ejecucion(self, error: str) -> str:
+        if "KeyError" in error or "not in index" in error.lower():
+            mensaje = (
+                f"🔭 El código generado usó una columna que no existe.\n"
+                f"   Columnas disponibles: {', '.join(self.df_info['columnas'])}"
+            )
+        elif "bloqueada" in error:
+            mensaje = f"🔭 Bloqueé el código por seguridad: {error}"
+        elif "no generó una variable" in error:
+            mensaje = f"🔭 El código generado no produjo un resultado. Intenta reformular la pregunta."
+        elif "SyntaxError" in error:
+            mensaje = "🔭 El modelo generó código con errores de sintaxis. Intenta de nuevo o reformula la pregunta."
+        else:
+            mensaje = f"🔭 No pude ejecutar el análisis.\n   {error}"
+        return mensaje
