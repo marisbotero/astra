@@ -83,7 +83,7 @@ Conectamos las tres piezas en un ciclo: pregunta → código → ejecución → 
 ```python
 code = generate_code(question, df_info, client, model)
 resultado, error = execute_code(code, df)
-explicacion = explain_result(question, resultado, client, model)
+explicacion = explain_result(question, resultado, client, model)  # dict: valor/explicacion/insight
 ```
 
 El modelo interviene dos veces (generar código, explicar el resultado), pero el número que se explica siempre viene de una ejecución real de Python. Esa separación — *decidir* vs. *calcular* — es lo que distingue a un agente de un simple prompt.
@@ -110,6 +110,52 @@ Preguntas anteriores (para dar contexto a preguntas de seguimiento):
 ```
 
 Con esto, Astra ya es un agente completo: percibe (pregunta + contexto), razona (genera código), actúa (ejecuta), responde (explica) y recuerda (memoria).
+
+---
+
+## Extra: formato estructurado y evaluación de consistencia
+
+Un agente pensado para integrarse con otros sistemas no puede depender de texto libre — necesita respuestas **parseables**. Por eso `explainer.py` no le pide al modelo una frase, le pide un JSON:
+
+```python
+SYSTEM_PROMPT_EXPLICADOR = """... Responde ÚNICAMENTE con un objeto JSON con:
+- "valor": el valor exacto del resultado
+- "explicacion": 1-2 oraciones claras en español
+- "insight": una conclusión útil y corta
+"""
+```
+
+Al probar esto en vivo contra `gemma2:2b`, el modelo respondió envuelto en un bloque de código markdown y usó la clave `explanacion` en vez de `explicacion` — un JSON casi correcto, pero no exacto. Por eso `parse_llm_json()` limpia los bloques de markdown y busca entre varios nombres de clave conocidos antes de rendirse:
+
+```python
+def parse_llm_json(text, resultado_crudo):
+    limpio = text.replace("```json", "").replace("```", "").strip()
+    try:
+        data = json.loads(limpio)
+    except json.JSONDecodeError:
+        return {"valor": resultado_crudo, "explicacion": text.strip(), "insight": ""}
+    # ... busca "explicacion", "explanacion", "explanation", etc.
+```
+
+**El modelo puede pedir JSON y aun así fallar de dos formas distintas**: no seguir el formato (resuelto arriba), o seguir el formato pero **decir algo incorrecto**. Esto también pasó de verdad durante las pruebas: `gemma2:2b` explicó que "Sur" era la región líder, cuando el cálculo real de pandas decía "Norte". El código no tenía ningún error — el modelo simplemente interpretó mal un resultado correcto.
+
+Para hacer visible ese tipo de fallo, agregamos un paso de verificación que compara los números de la explicación contra los del resultado real:
+
+```python
+def check_consistency(resultado, parsed):
+    numeros_resultado = set(re.findall(r"\d+", _valor_principal(resultado)))
+    numeros_respuesta = set(re.findall(r"\d+", " ".join(parsed.values())))
+    return bool(numeros_resultado & numeros_respuesta)
+```
+
+En consola se ve como un paso más del ciclo:
+
+```
+6️⃣  Verificando consistencia...
+   ⚠️  Astra no encontró el valor calculado dentro de su propia explicación.
+```
+
+Esto no es una evaluación rigurosa (solo compara números, no compara significado), pero demuestra la idea central: **generar una respuesta y evaluarla son dos pasos distintos**, y un agente confiable necesita los dos.
 
 ---
 

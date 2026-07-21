@@ -5,12 +5,13 @@
 # AstraAgent es el "director de orquesta": recibe una pregunta
 # y coordina los 4 módulos para entregar una respuesta final.
 #
-# Flujo (los 5 pasos que se imprimen en consola):
+# Flujo (los 6 pasos que se imprimen en consola):
 #   1. Pregunta recibida
 #   2. Contexto disponible (schema del dataset + memoria reciente)
 #   3. Código generado (por el LLM)
 #   4. Resultado de la ejecución (Python real sobre el DataFrame)
-#   5. Explicación final (el LLM traduce el resultado a lenguaje natural)
+#   5. Explicación final, estructurada en JSON (valor/explicacion/insight)
+#   6. Verificación de consistencia (¿la explicación menciona el valor real?)
 #
 # ── Compatibilidad de modelos ──────────────────────────────
 # Este agente soporta dos modos:
@@ -31,7 +32,7 @@ import pandas as pd
 from data_loader import load_dataset, get_dataframe_info
 from code_generator import generate_code
 from code_executor import execute_code
-from explainer import explain_result
+from explainer import explain_result, check_consistency
 
 
 # URL del servidor local de Ollama
@@ -200,11 +201,25 @@ class AstraAgent:
 
         print(f"\n{'═' * 50}")
         print(f"🌟 Respuesta de Astra:\n")
-        print(explanation)
-        print(f"{'═' * 50}\n")
+        print(f"   Valor: {explanation['valor']}")
+        print(f"   {explanation['explicacion']}")
+        if explanation["insight"]:
+            print(f"   💡 {explanation['insight']}")
+        print(f"{'═' * 50}")
 
-        self._remember(question, self._resumen_resultado(result), explanation)
-        return explanation
+        # ── Paso 6: Verificar consistencia ────────────────────
+        # ¿La explicación del LLM realmente menciona el valor calculado
+        # por pandas? Es una heurística simple, no un juicio infalible.
+        print("\n6️⃣  Verificando consistencia...")
+        if check_consistency(result, explanation):
+            print("   ✅ La explicación coincide con el resultado calculado.\n")
+        else:
+            print("   ⚠️  Astra no encontró el valor calculado dentro de su propia explicación.")
+            print("      Tómalo con cautela.\n")
+
+        respuesta_final = explanation["explicacion"]
+        self._remember(question, self._resumen_resultado(result), respuesta_final)
+        return respuesta_final
 
     # ──────────────────────────────────────────────────────────
     def _remember(self, question: str, result: str, answer: str) -> None:

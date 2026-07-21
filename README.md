@@ -19,7 +19,7 @@ A diferencia de un prompt suelto (que solo genera texto y puede inventar datos),
 | 👁 **Percepción** | Recibe la pregunta del usuario y el contexto del dataset |
 | 🧠 **Razonamiento** | Un modelo de lenguaje (LLM) decide qué código escribir |
 | 🛠 **Herramienta** | Python ejecuta ese código sobre el DataFrame real |
-| 💬 **Respuesta** | El LLM convierte el resultado técnico en una explicación clara |
+| 💬 **Respuesta** | El LLM convierte el resultado técnico en una explicación clara (JSON) |
 
 ### El ciclo completo
 
@@ -29,8 +29,9 @@ flowchart TD
     B --> C[LLM genera código pandas]
     C --> D[Python ejecuta]
     D --> E[Resultado real]
-    E --> F[LLM explica]
-    F --> G[Respuesta y memoria]
+    E --> F[LLM explica en JSON]
+    F --> H[Verifica consistencia]
+    H --> G[Respuesta y memoria]
 ```
 
 Astra imprime cada una de estas etapas en consola, para que durante el taller se vea exactamente qué está haciendo el agente en cada paso.
@@ -57,9 +58,11 @@ Tu pregunta: ¿Qué región tuvo el mayor volumen de ventas?
     Centro    2145.0
 
 🌟 Respuesta de Astra:
+    Valor: 3715.0
     La región con mayor volumen de ventas fue Norte con $3,715.
-    Hay una diferencia de $1,570 entre la región líder y la de
-    menor desempeño (Centro).
+    💡 Hay una diferencia de $1,570 con la región de menor desempeño (Centro).
+
+✅ La explicación coincide con el resultado calculado.
 ```
 
 ---
@@ -181,6 +184,34 @@ Tu pregunta: ¿Y cuál quedó en segundo lugar?
 ```
 
 Astra recuerda las **últimas 3 interacciones** y las incluye como contexto al generar el siguiente código, para que preguntas como "¿y cuál...?" funcionen.
+
+---
+
+## Formato de salida estructurado (JSON)
+
+La explicación final no es texto libre: Astra le pide al modelo un JSON con 3 claves (`valor`, `explicacion`, `insight`), para que la respuesta sea parseable por otro sistema, no solo legible por un humano.
+
+```python
+SYSTEM_PROMPT_EXPLICADOR = """... Responde ÚNICAMENTE con un objeto JSON con:
+- "valor": el valor exacto del resultado
+- "explicacion": 1-2 oraciones claras en español
+- "insight": una conclusión útil y corta
+"""
+```
+
+Los modelos reales (sobre todo los locales pequeños) no siempre siguen el formato al pie de la letra: pueden envolver el JSON en un bloque de código markdown, o usar un nombre de clave ligeramente distinto (por ejemplo `explanacion` en vez de `explicacion`). `parse_llm_json()` en `explainer.py` tolera ambos casos, y si el texto no es JSON válido en absoluto, lo usa igual como explicación en vez de perder la respuesta.
+
+## Evaluación de consistencia
+
+Después de explicar, Astra da un paso más: compara el valor que el modelo mencionó en su explicación contra el valor que **realmente calculó pandas** (`check_consistency()` en `explainer.py`). Es una heurística simple — compara números, no significado — pero alcanza para detectar el caso real que vimos durante las pruebas: un modelo pequeño que describe una región distinta a la que el cálculo real señala como líder.
+
+```
+6️⃣  Verificando consistencia...
+   ⚠️  Astra no encontró el valor calculado dentro de su propia explicación.
+      Tómalo con cautela.
+```
+
+Esto **no reemplaza una evaluación real** (no hay métricas, ni comparación entre corridas, ni un dataset de referencia) — es un chequeo mínimo para que el estudiante vea, en vivo, que "el modelo respondió" no es lo mismo que "el modelo respondió bien".
 
 ---
 
